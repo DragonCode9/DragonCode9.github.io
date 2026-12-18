@@ -75,9 +75,7 @@
     }
 
     .stat-pill {
-      background: var(--glass-bg);
-      backdrop-filter: blur(12px);
-      -webkit-backdrop-filter: blur(12px);
+      background: rgba(11, 16, 40, 0.82);
       border: 1px solid var(--glass-border);
       border-radius: 14px;
       padding: 9px 16px;
@@ -115,9 +113,7 @@
     }
 
     .leaderboard-card {
-      background: var(--glass-bg);
-      backdrop-filter: blur(12px);
-      -webkit-backdrop-filter: blur(12px);
+      background: rgba(11, 16, 40, 0.82);
       border: 1px solid var(--glass-border);
       border-radius: 14px;
       padding: 10px 14px;
@@ -150,9 +146,7 @@
 
     .icon-btn {
       pointer-events: auto;
-      background: var(--glass-bg);
-      backdrop-filter: blur(12px);
-      -webkit-backdrop-filter: blur(12px);
+      background: rgba(11, 16, 40, 0.82);
       border: 1px solid var(--glass-border);
       color: var(--text-main);
       width: 44px;
@@ -591,12 +585,12 @@
       const ctx = canvas.getContext('2d', { alpha: false });
       let viewW = window.innerWidth;
       let viewH = window.innerHeight;
-      let dpr = Math.min(window.devicePixelRatio || 1, 2);
+      let dpr = Math.min(window.devicePixelRatio || 1, 1.5);
 
       function resizeCanvas() {
         viewW = window.innerWidth;
         viewH = window.innerHeight;
-        dpr = Math.min(window.devicePixelRatio || 1, 2);
+        dpr = Math.min(window.devicePixelRatio || 1, 1.5);
         canvas.width = Math.floor(viewW * dpr);
         canvas.height = Math.floor(viewH * dpr);
         ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -1573,30 +1567,52 @@
         }
       }
 
-      function updateHud() {
-        hudScore.textContent = score.toLocaleString();
-        hudTail.textContent = player ? player.segments.length : 12;
-        hudCombo.textContent = `x${combo}`;
+      let lastLeaderboardUpdate = -1;
+      let lastHudScore = -1;
+      let lastHudTail = -1;
+      let lastHudCombo = -1;
+      let lastBoostingState = false;
+
+      function updateHud(force = false) {
+        if (force || score !== lastHudScore) {
+          lastHudScore = score;
+          hudScore.textContent = score.toLocaleString();
+        }
+        const tailVal = player ? player.segments.length : 12;
+        if (force || tailVal !== lastHudTail) {
+          lastHudTail = tailVal;
+          hudTail.textContent = tailVal;
+        }
+        if (force || combo !== lastHudCombo) {
+          lastHudCombo = combo;
+          hudCombo.textContent = `x${combo}`;
+        }
 
         // Curved Thermal Meter (arc length ~296)
-        const pct = thermalBoostTimer > 0 ? (thermalBoostTimer / 6.0) * 100 : thermalMeter;
+        const isBoosting = thermalBoostTimer > 0;
+        const pct = isBoosting ? (thermalBoostTimer / 6.0) * 100 : thermalMeter;
         const offset = 296 - (296 * Math.max(0, Math.min(100, pct))) / 100;
         thermalArc.style.strokeDashoffset = offset.toFixed(1);
-        thermalArc.setAttribute('stroke', thermalBoostTimer > 0 ? 'url(#boostGrad)' : 'url(#thermalGrad)');
-        thermalWrap.classList.toggle('boosting', thermalBoostTimer > 0);
-        thermalLabel.textContent =
-          thermalBoostTimer > 0
-            ? `BLAZING GOLD · ${thermalBoostTimer.toFixed(1)}s`
-            : `THERMAL METER · ${Math.floor(thermalMeter)}%`;
+        if (force || isBoosting !== lastBoostingState) {
+          lastBoostingState = isBoosting;
+          thermalArc.setAttribute('stroke', isBoosting ? 'url(#boostGrad)' : 'url(#thermalGrad)');
+          thermalWrap.classList.toggle('boosting', isBoosting);
+        }
+        thermalLabel.textContent = isBoosting
+          ? `BLAZING GOLD · ${thermalBoostTimer.toFixed(1)}s`
+          : `THERMAL METER · ${Math.floor(thermalMeter)}%`;
 
-        // Leaderboard
-        const all = [player, ...bots].filter(Boolean).sort((a, b) => b.score - a.score).slice(0, 5);
-        leaderboardList.innerHTML = all
-          .map(
-            (d, idx) =>
-              `<div class="lb-row ${d.isPlayer ? 'me' : ''}"><span>${idx + 1}. ${d.name}</span><span>${d.score.toLocaleString()}</span></div>`
-          )
-          .join('');
+        // Throttle leaderboard DOM rebuild to 4x/sec
+        if (force || elapsed - lastLeaderboardUpdate >= 0.25) {
+          lastLeaderboardUpdate = elapsed;
+          const all = [player, ...bots].filter(Boolean).sort((a, b) => b.score - a.score).slice(0, 5);
+          leaderboardList.innerHTML = all
+            .map(
+              (d, idx) =>
+                `<div class="lb-row ${d.isPlayer ? 'me' : ''}"><span>${idx + 1}. ${d.name}</span><span>${d.score.toLocaleString()}</span></div>`
+            )
+            .join('');
+        }
       }
 
       function update(dt) {
@@ -1744,13 +1760,15 @@
           ctx.fill();
         }
 
-        // Wings + Head
+        // Wings + Head (fast layered glow without expensive shadowBlur)
         ctx.save();
         ctx.translate(d.x, d.y);
         ctx.rotate(d.angle);
 
-        ctx.shadowBlur = isGolden ? 26 : 16;
-        ctx.shadowColor = mainColor;
+        ctx.fillStyle = isGolden ? 'rgba(255, 190, 61, 0.22)' : `hsla(${d.hue}, 95%, 65%, 0.18)`;
+        ctx.beginPath();
+        ctx.arc(0, 0, isGolden ? 34 : 26, 0, Math.PI * 2);
+        ctx.fill();
 
         // Animated wings
         const flap = Math.sin(d.wingPhase) * 9;
@@ -1809,16 +1827,24 @@
         ctx.arc(0, 0, ARENA_RADIUS, 0, Math.PI * 2);
         ctx.stroke();
 
-        // Runes
+        const halfW = (viewW / camera.zoom) * 0.5 + 140;
+        const halfH = (viewH / camera.zoom) * 0.5 + 140;
+
+        // Runes (viewport-culled, fast layered glow without shadowBlur)
         ctx.save();
         ctx.globalCompositeOperation = 'lighter';
         for (const r of runes) {
+          if (Math.abs(r.x - camera.x) > halfW || Math.abs(r.y - camera.y) > halfH) continue;
           const pulse = 1 + 0.16 * Math.sin(r.phase) + audioEngine.beatPulse * 0.22;
-          ctx.shadowBlur = 16;
-          ctx.shadowColor = r.color;
+          const rad = r.r * pulse;
+          ctx.globalAlpha = 0.26;
           ctx.fillStyle = r.color;
           ctx.beginPath();
-          ctx.arc(r.x, r.y, r.r * pulse, 0, Math.PI * 2);
+          ctx.arc(r.x, r.y, rad * 2.1, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.globalAlpha = 0.95;
+          ctx.beginPath();
+          ctx.arc(r.x, r.y, rad, 0, Math.PI * 2);
           ctx.fill();
           ctx.fillStyle = '#ffffff';
           ctx.beginPath();
@@ -1827,13 +1853,16 @@
         }
         ctx.restore();
 
-        // Thunderclouds
+        // Thunderclouds (viewport-culled, no shadowBlur)
+        const vulnerable = thermalBoostTimer > 0;
         for (const c of clouds) {
+          if (Math.abs(c.x - camera.x) > halfW + c.r || Math.abs(c.y - camera.y) > halfH + c.r) continue;
           ctx.save();
           ctx.translate(c.x, c.y);
-          const vulnerable = thermalBoostTimer > 0;
-          ctx.shadowBlur = vulnerable ? 20 : 14;
-          ctx.shadowColor = vulnerable ? '#ffbe3d' : '#7c3aed';
+          ctx.fillStyle = vulnerable ? 'rgba(255, 190, 61, 0.14)' : 'rgba(124, 58, 237, 0.14)';
+          ctx.beginPath();
+          ctx.arc(0, 0, c.r * 1.25, 0, Math.PI * 2);
+          ctx.fill();
           ctx.fillStyle = vulnerable ? 'rgba(65, 42, 32, 0.88)' : 'rgba(18, 20, 44, 0.92)';
           for (const p of c.puffs) {
             ctx.beginPath();
@@ -1854,8 +1883,12 @@
           ctx.restore();
         }
 
-        // Dragons
-        for (const b of bots) drawDragon(b);
+        // Dragons (viewport-culled)
+        for (const b of bots) {
+          if (Math.abs(b.x - camera.x) < halfW + 250 && Math.abs(b.y - camera.y) < halfH + 250) {
+            drawDragon(b);
+          }
+        }
         if (player) drawDragon(player);
 
         // Particles & Shockwaves (additive glow)
@@ -1880,19 +1913,16 @@
         }
         ctx.restore();
 
-        // Floating "+50 / +250" Popups
+        // Floating "+50 / +250" Popups (no shadowBlur)
+        ctx.textAlign = 'center';
         for (const p of popups) {
           const a = Math.max(0, p.life / p.maxLife);
-          ctx.save();
           ctx.globalAlpha = a;
           ctx.fillStyle = p.color;
           ctx.font = `900 ${Math.round(18 * p.scale)}px Inter, sans-serif`;
-          ctx.textAlign = 'center';
-          ctx.shadowBlur = 10;
-          ctx.shadowColor = p.color;
           ctx.fillText(p.text, p.x, p.y);
-          ctx.restore();
         }
+        ctx.globalAlpha = 1;
 
         ctx.restore();
 
